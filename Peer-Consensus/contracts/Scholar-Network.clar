@@ -1,668 +1,671 @@
-;; Peer-Funded Research DAO Smart Contract
-;; A decentralized autonomous organization (DAO) that enables researchers to collaborate on peer-reviewed projects,
-;; submit academic work to the community, vote on funding proposals, and earn reputation through contributions.
-;; The platform uses token-weighted governance where members stake STX to gain voting power, submit proposals for
-;; community funding, publish research papers with peer reviews, and earn reputation points for successful contributions.
+;; Collaborative Research DAO Smart Contract
+;; A decentralized autonomous organization for academic collaboration, peer-reviewed research,
+;; and community-governed funding. Members stake tokens to participate in governance,
+;; submit research papers for peer review, create collaborative projects, and vote on
+;; funding proposals. The platform rewards contributions with reputation points that
+;; influence voting power and community standing.
 
-;; CONTRACT CONSTANTS AND CONFIGURATION
+;; Contract ownership
+(define-constant contract-owner tx-sender)
 
-;; Contract deployment owner
-(define-constant deployment-owner tx-sender)
-
-;; Error codes - access control
+;; Error codes for access control and validation
 (define-constant ERR-UNAUTHORIZED-ACCESS (err u100))
-(define-constant ERR-MEMBER-NOT-FOUND (err u101))
-(define-constant ERR-DUPLICATE-MEMBERSHIP (err u102))
-(define-constant ERR-INSUFFICIENT-STAKE (err u103))
-(define-constant ERR-VOTING-WINDOW-CLOSED (err u104))
-(define-constant ERR-MEMBER-ALREADY-VOTED (err u105))
-(define-constant ERR-NOT-A-MEMBER (err u106))
-
-;; Error codes - validation
+(define-constant ERR-RESOURCE-NOT-FOUND (err u101))
+(define-constant ERR-DUPLICATE-ENTRY (err u102))
+(define-constant ERR-INSUFFICIENT-STAKE-AMOUNT (err u103))
+(define-constant ERR-VOTING-PERIOD-ENDED (err u104))
+(define-constant ERR-DUPLICATE-VOTE (err u105))
+(define-constant ERR-MEMBERSHIP-REQUIRED (err u106))
 (define-constant ERR-INVALID-DURATION (err u107))
-(define-constant ERR-PROPOSAL-INACTIVE (err u108))
-(define-constant ERR-INSUFFICIENT-FUNDS (err u109))
-(define-constant ERR-INVALID-AMOUNT (err u110))
-(define-constant ERR-INVALID-RATING (err u111))
-(define-constant ERR-INVALID-DATA (err u112))
-(define-constant ERR-INVALID-MEMBERS (err u113))
+(define-constant ERR-PROPOSAL-NOT-ACTIVE (err u108))
+(define-constant ERR-INSUFFICIENT-TREASURY-FUNDS (err u109))
+(define-constant ERR-MEMBERSHIP-EXISTS (err u110))
+(define-constant ERR-INVALID-RATING-VALUE (err u111))
+(define-constant ERR-INVALID-INPUT (err u112))
+(define-constant ERR-INVALID-MEMBER-LIST (err u113))
 
-;; Configuration parameters
-(define-constant min-stake-amount u1000000)
-(define-constant proposal-fee u500000)
-(define-constant max-voting-blocks u10080)
-(define-constant min-voting-blocks u144)
-(define-constant max-funding-cap u100000000000)
-(define-constant max-fee-rate u1000)
-(define-constant reputation-decay-rate u95)
+;; Platform configuration constants
+(define-constant minimum-membership-stake u1000000)
+(define-constant proposal-submission-fee u500000)
+(define-constant maximum-voting-duration u10080)
+(define-constant minimum-voting-duration u144)
+(define-constant reputation-decay-percentage u95)
+(define-constant maximum-funding-amount u100000000000)
+(define-constant maximum-fee-percentage u1000)
 
-;; STATE VARIABLES
+;; Sequential identifiers for platform entities
+(define-data-var next-available-member-id uint u1)
+(define-data-var next-available-proposal-id uint u1)
+(define-data-var next-available-research-id uint u1)
+(define-data-var next-available-collaboration-id uint u1)
 
-;; Sequential ID generators
-(define-data-var next-member-id uint u1)
-(define-data-var next-proposal-id uint u1)
-(define-data-var next-paper-id uint u1)
-(define-data-var next-project-id uint u1)
+;; Platform financial and operational metrics
+(define-data-var accumulated-treasury-balance uint u0)
+(define-data-var registered-member-count uint u0)
+(define-data-var operational-fee-percentage uint u50)
 
-;; Platform metrics
-(define-data-var total-members uint u0)
-(define-data-var treasury-fund uint u0)
-(define-data-var fee-percentage uint u50)
-
-;; DATA STRUCTURES
-
-;; Storage for member profiles with activity tracking
-(define-map members
-    { id: uint }
+;; Member profile storage with comprehensive activity tracking
+(define-map member-profiles 
+    { member-id: uint }
     {
-        wallet: principal,
-        staked-amount: uint,
-        reputation: uint,
-        joined-at: uint,
-        is-active: bool,
-        proposals-created: uint,
-        votes-cast: uint,
-        papers-published: uint
+        wallet-address: principal,
+        staked-token-amount: uint,
+        reputation-score: uint,
+        registration-block-height: uint,
+        account-active-status: bool,
+        submitted-proposal-count: uint,
+        participated-vote-count: uint,
+        research-submission-count: uint
     }
 )
 
-;; Index for quick wallet-to-member lookup
-(define-map wallet-index
-    { wallet: principal }
-    { id: uint }
+;; Reverse lookup mapping for member identification
+(define-map address-to-member-mapping 
+    { wallet-address: principal }
+    { member-id: uint }
 )
 
-;; Funding proposals with governance metadata
-(define-map proposals
-    { id: uint }
+;; Governance proposal data structure with detailed metadata
+(define-map governance-proposals
+    { proposal-id: uint }
     {
-        title: (string-ascii 100),
-        description: (string-ascii 500),
-        creator-id: uint,
-        funding-requested: uint,
-        vote-deadline: uint,
-        votes-yes: uint,
-        votes-no: uint,
-        voter-count: uint,
-        status: (string-ascii 20),
-        created-at: uint,
-        category: (string-ascii 50)
+        proposal-title: (string-ascii 100),
+        proposal-description: (string-ascii 500),
+        proposer-member-id: uint,
+        requested-funding-amount: uint,
+        voting-deadline-block: uint,
+        affirmative-vote-weight: uint,
+        negative-vote-weight: uint,
+        participant-voter-count: uint,
+        current-proposal-status: (string-ascii 20),
+        submission-block-height: uint,
+        proposal-category: (string-ascii 50)
     }
 )
 
-;; Individual vote records with voting power
-(define-map proposal-votes
+;; Individual vote records with weighted voting mechanism
+(define-map proposal-vote-records
     { proposal-id: uint, member-id: uint }
-    { choice: bool, power: uint }
+    { vote-direction: bool, calculated-vote-weight: uint }
 )
 
-;; Published research papers with metrics
-(define-map research-papers
-    { id: uint }
+;; Academic paper repository with peer review metrics
+(define-map published-research-papers
+    { research-paper-id: uint }
     {
-        title: (string-ascii 100),
-        abstract: (string-ascii 1000),
-        author-id: uint,
-        contributors: (list 10 uint),
-        content-hash: (string-ascii 100),
-        review-count: uint,
-        average-rating: uint,
-        published-at: uint,
-        field: (string-ascii 50),
-        is-open-access: bool
+        paper-title: (string-ascii 100),
+        paper-abstract: (string-ascii 1000),
+        primary-author-id: uint,
+        contributing-author-ids: (list 10 uint),
+        distributed-storage-hash: (string-ascii 100),
+        received-review-count: uint,
+        aggregated-rating-score: uint,
+        publication-block-height: uint,
+        research-category: (string-ascii 50),
+        open-access-flag: bool
     }
 )
 
-;; Peer review records with ratings
-(define-map peer-reviews
-    { paper-id: uint, reviewer-id: uint }
+;; Peer review submissions with quality ratings
+(define-map academic-peer-reviews
+    { research-paper-id: uint, reviewer-member-id: uint }
     {
-        rating: uint,
-        review-hash: (string-ascii 100),
-        reviewed-at: uint
+        quality-rating: uint,
+        review-content-hash: (string-ascii 100),
+        review-submission-block: uint
     }
 )
 
-;; Active research collaborations
-(define-map research-projects
-    { id: uint }
+;; Collaborative project management structure
+(define-map research-collaborations
+    { collaboration-project-id: uint }
     {
-        title: (string-ascii 100),
-        description: (string-ascii 500),
-        leader-id: uint,
-        team-members: (list 20 uint),
-        started-at: uint,
-        ended-at: (optional uint),
-        is-active: (string-ascii 20)
+        project-title: (string-ascii 100),
+        project-description: (string-ascii 500),
+        project-leader-id: uint,
+        collaborator-member-ids: (list 20 uint),
+        initiation-block-height: uint,
+        completion-block-height: (optional uint),
+        collaboration-status: (string-ascii 20)
     }
 )
 
-;; INPUT VALIDATION FUNCTIONS
-
-;; Validate standard text field
-(define-private (validate-text (content (string-ascii 100)))
-    (> (len content) u0)
+;; Input validation helpers
+(define-private (is-valid-string (str (string-ascii 100)))
+    (> (len str) u0)
 )
 
-;; Validate description field
-(define-private (validate-description (content (string-ascii 500)))
-    (> (len content) u0)
+(define-private (is-valid-long-string (str (string-ascii 500)))
+    (> (len str) u0)
 )
 
-;; Validate long-form content
-(define-private (validate-long-content (content (string-ascii 1000)))
-    (> (len content) u0)
+(define-private (is-valid-description (str (string-ascii 1000)))
+    (> (len str) u0)
 )
 
-;; Validate content hash format
-(define-private (validate-hash (hash (string-ascii 100)))
+(define-private (is-valid-hash (hash (string-ascii 100)))
     (and (> (len hash) u0) (<= (len hash) u100))
 )
 
-;; Validate category string
-(define-private (validate-category (cat (string-ascii 50)))
+(define-private (is-valid-category (cat (string-ascii 50)))
     (> (len cat) u0)
 )
 
-;; Verify member ID exists
-(define-private (member-exists (member-id uint))
-    (or (is-eq member-id u0) (< member-id (var-get next-member-id)))
+;; Added helper to validate proposal IDs exist in the map before using them
+(define-private (proposal-exists (proposal-id uint))
+    (is-some (map-get? governance-proposals { proposal-id: proposal-id }))
 )
 
-;; Validate small contributor list (max 10)
-(define-private (validate-contributors (list-data (list 10 uint)))
-    (fold check-valid-contributor list-data true)
+;; Added helper to validate research IDs exist in the map before using them
+(define-private (research-exists (research-id uint))
+    (is-some (map-get? published-research-papers { research-paper-id: research-id }))
 )
 
-(define-private (check-valid-contributor (mid uint) (is-valid bool))
-    (and is-valid (member-exists mid))
+;; Validate a single member ID
+(define-private (is-valid-member-id (member-id uint))
+    (or (is-eq member-id u0) (< member-id (var-get next-available-member-id)))
 )
 
-;; Validate large team member list (max 20)
-(define-private (validate-team-members (list-data (list 20 uint)))
-    (fold check-valid-team-member list-data true)
+;; Validate list of member IDs (for co-authors - max 10)
+(define-private (validate-member-list-10 (members (list 10 uint)))
+    (fold check-member-id-10 members true)
 )
 
-(define-private (check-valid-team-member (mid uint) (is-valid bool))
-    (and is-valid (member-exists mid))
+(define-private (check-member-id-10 (member-id uint) (valid-so-far bool))
+    (and valid-so-far (is-valid-member-id member-id))
 )
 
-;; MEMBERSHIP MANAGEMENT
+;; Validate list of member IDs (for collaborators - max 20)
+(define-private (validate-member-list-20 (members (list 20 uint)))
+    (fold check-member-id-20 members true)
+)
 
-;; Register new member with initial stake
-(define-public (join-as-member (stake-amount uint))
-    (let
+(define-private (check-member-id-20 (member-id uint) (valid-so-far bool))
+    (and valid-so-far (is-valid-member-id member-id))
+)
+
+;; Retrieve member by wallet address
+(define-private (retrieve-member-by-address (wallet principal))
+    (map-get? address-to-member-mapping { wallet-address: wallet })
+)
+
+;; Calculate voting weight based on stake and reputation
+(define-private (compute-voting-weight (stake uint) (reputation uint))
+    (let ((stake-component (/ stake u100000)))
+        (+ stake-component (/ reputation u10))
+    )
+)
+
+;; Member registration with stake requirement
+(define-public (register-as-member (stake-amount uint))
+    (let 
         (
-            (caller tx-sender)
-            (new-id (var-get next-member-id))
+            (sender-wallet tx-sender)
+            (assigned-member-id (var-get next-available-member-id))
         )
-        (asserts! (>= stake-amount min-stake-amount) ERR-INSUFFICIENT-STAKE)
-        (asserts! (is-none (map-get? wallet-index { wallet: caller })) ERR-DUPLICATE-MEMBERSHIP)
-
-        (try! (stx-transfer? stake-amount caller (as-contract tx-sender)))
-
-        (map-set members
-            { id: new-id }
+        (asserts! (>= stake-amount minimum-membership-stake) ERR-INSUFFICIENT-STAKE-AMOUNT)
+        (asserts! (is-none (map-get? address-to-member-mapping { wallet-address: sender-wallet })) ERR-MEMBERSHIP-EXISTS)
+        
+        (try! (stx-transfer? stake-amount sender-wallet (as-contract tx-sender)))
+        
+        (map-set member-profiles
+            { member-id: assigned-member-id }
             {
-                wallet: caller,
-                staked-amount: stake-amount,
-                reputation: u100,
-                joined-at: block-height,
-                is-active: true,
-                proposals-created: u0,
-                votes-cast: u0,
-                papers-published: u0
+                wallet-address: sender-wallet,
+                staked-token-amount: stake-amount,
+                reputation-score: u100,
+                registration-block-height: block-height,
+                account-active-status: true,
+                submitted-proposal-count: u0,
+                participated-vote-count: u0,
+                research-submission-count: u0
             }
         )
-
-        (map-set wallet-index
-            { wallet: caller }
-            { id: new-id }
+        
+        (map-set address-to-member-mapping
+            { wallet-address: sender-wallet }
+            { member-id: assigned-member-id }
         )
-
-        (var-set next-member-id (+ new-id u1))
-        (var-set total-members (+ (var-get total-members) u1))
-
-        (ok new-id)
+        
+        (var-set next-available-member-id (+ assigned-member-id u1))
+        (var-set registered-member-count (+ (var-get registered-member-count) u1))
+        
+        (ok assigned-member-id)
     )
 )
 
-;; Increase member stake for more voting power
-(define-public (increase-member-stake (additional-stake uint))
-    (let
+;; Enhance member stake for increased voting power
+(define-public (add-additional-stake (additional-stake-amount uint))
+    (let 
         (
-            (member-lookup (unwrap! (get-member-by-wallet tx-sender) ERR-NOT-A-MEMBER))
-            (member-id (get id member-lookup))
-            (current-member (unwrap! (map-get? members { id: member-id }) ERR-MEMBER-NOT-FOUND))
+            (member-lookup (unwrap! (retrieve-member-by-address tx-sender) ERR-MEMBERSHIP-REQUIRED))
+            (member-identifier (get member-id member-lookup))
+            (member-record (unwrap! (map-get? member-profiles { member-id: member-identifier }) ERR-RESOURCE-NOT-FOUND))
         )
-        (try! (stx-transfer? additional-stake tx-sender (as-contract tx-sender)))
-
-        (map-set members
-            { id: member-id }
-            (merge current-member { staked-amount: (+ (get staked-amount current-member) additional-stake) })
+        (try! (stx-transfer? additional-stake-amount tx-sender (as-contract tx-sender)))
+        
+        (map-set member-profiles
+            { member-id: member-identifier }
+            (merge member-record { staked-token-amount: (+ (get staked-token-amount member-record) additional-stake-amount) })
         )
-
-        (ok (+ (get staked-amount current-member) additional-stake))
+        
+        (ok (+ (get staked-token-amount member-record) additional-stake-amount))
     )
 )
 
-;; PROPOSAL MANAGEMENT
-
-;; Submit new funding proposal
-(define-public (create-funding-proposal
+;; Submit governance proposal with funding request
+(define-public (submit-governance-proposal 
     (title (string-ascii 100))
     (description (string-ascii 500))
-    (amount-requested uint)
+    (funding-amount uint)
     (voting-duration uint)
     (category (string-ascii 50))
 )
-    (let
+    (let 
         (
-            (member-lookup (unwrap! (get-member-by-wallet tx-sender) ERR-NOT-A-MEMBER))
-            (member-id (get id member-lookup))
-            (new-id (var-get next-proposal-id))
-            (deadline (+ block-height voting-duration))
+            (member-lookup (unwrap! (retrieve-member-by-address tx-sender) ERR-MEMBERSHIP-REQUIRED))
+            (proposer-id (get member-id member-lookup))
+            (new-proposal-id (var-get next-available-proposal-id))
+            (deadline-block (+ block-height voting-duration))
+            (validated-title title)
+            (validated-description description)
+            (validated-funding funding-amount)
+            (validated-category category)
         )
-        (asserts! (validate-text title) ERR-INVALID-DATA)
-        (asserts! (validate-description description) ERR-INVALID-DATA)
-        (asserts! (<= amount-requested max-funding-cap) ERR-INVALID-AMOUNT)
-        (asserts! (validate-category category) ERR-INVALID-DATA)
-        (asserts! (and (>= voting-duration min-voting-blocks) (<= voting-duration max-voting-blocks)) ERR-INVALID-DURATION)
-
-        (try! (stx-transfer? proposal-fee tx-sender (as-contract tx-sender)))
-
-        (map-set proposals
-            { id: new-id }
+        ;; Input validation
+        (asserts! (is-valid-string validated-title) ERR-INVALID-INPUT)
+        (asserts! (is-valid-long-string validated-description) ERR-INVALID-INPUT)
+        (asserts! (<= validated-funding maximum-funding-amount) ERR-INVALID-INPUT)
+        (asserts! (is-valid-category validated-category) ERR-INVALID-INPUT)
+        (asserts! (and (>= voting-duration minimum-voting-duration) (<= voting-duration maximum-voting-duration)) ERR-INVALID-DURATION)
+        
+        (try! (stx-transfer? proposal-submission-fee tx-sender (as-contract tx-sender)))
+        
+        (map-set governance-proposals
+            { proposal-id: new-proposal-id }
             {
-                title: title,
-                description: description,
-                creator-id: member-id,
-                funding-requested: amount-requested,
-                vote-deadline: deadline,
-                votes-yes: u0,
-                votes-no: u0,
-                voter-count: u0,
-                status: "active",
-                created-at: block-height,
-                category: category
+                proposal-title: validated-title,
+                proposal-description: validated-description,
+                proposer-member-id: proposer-id,
+                requested-funding-amount: validated-funding,
+                voting-deadline-block: deadline-block,
+                affirmative-vote-weight: u0,
+                negative-vote-weight: u0,
+                participant-voter-count: u0,
+                current-proposal-status: "active",
+                submission-block-height: block-height,
+                proposal-category: validated-category
             }
         )
-
-        (let
-            (
-                (creator-member (unwrap! (map-get? members { id: member-id }) ERR-MEMBER-NOT-FOUND))
-            )
-            (map-set members
-                { id: member-id }
-                (merge creator-member
-                    {
-                        proposals-created: (+ (get proposals-created creator-member) u1),
-                        reputation: (+ (get reputation creator-member) u10)
+        
+        (let ((proposer-record (unwrap! (map-get? member-profiles { member-id: proposer-id }) ERR-RESOURCE-NOT-FOUND)))
+            (map-set member-profiles
+                { member-id: proposer-id }
+                (merge proposer-record 
+                    { 
+                        submitted-proposal-count: (+ (get submitted-proposal-count proposer-record) u1),
+                        reputation-score: (+ (get reputation-score proposer-record) u10)
                     }
                 )
             )
         )
-
-        (var-set treasury-fund (+ (var-get treasury-fund) proposal-fee))
-        (var-set next-proposal-id (+ new-id u1))
-
-        (ok new-id)
+        
+        (var-set accumulated-treasury-balance (+ (var-get accumulated-treasury-balance) proposal-submission-fee))
+        (var-set next-available-proposal-id (+ new-proposal-id u1))
+        
+        (ok new-proposal-id)
     )
 )
 
-;; Cast weighted vote on proposal
-(define-public (vote-on-proposal (proposal-id uint) (vote-yes bool))
-    (let
+;; Cast weighted vote on active proposal
+(define-public (cast-proposal-vote (proposal-id uint) (affirmative-vote bool))
+    (let 
         (
-            (member-lookup (unwrap! (get-member-by-wallet tx-sender) ERR-NOT-A-MEMBER))
-            (member-id (get id member-lookup))
-            (voter-member (unwrap! (map-get? members { id: member-id }) ERR-MEMBER-NOT-FOUND))
+            (member-lookup (unwrap! (retrieve-member-by-address tx-sender) ERR-MEMBERSHIP-REQUIRED))
+            (voter-id (get member-id member-lookup))
+            (voter-record (unwrap! (map-get? member-profiles { member-id: voter-id }) ERR-RESOURCE-NOT-FOUND))
+            (validated-proposal-id proposal-id)
         )
-        (asserts! (< proposal-id (var-get next-proposal-id)) ERR-MEMBER-NOT-FOUND)
-
-        (let
+        ;; Check that proposal exists in the map before using it
+        (asserts! (proposal-exists validated-proposal-id) ERR-RESOURCE-NOT-FOUND)
+        
+        (let 
             (
-                (proposal-data (unwrap! (map-get? proposals { id: proposal-id }) ERR-MEMBER-NOT-FOUND))
-                (voting-weight (calculate-vote-weight (get staked-amount voter-member) (get reputation voter-member)))
+                (proposal-data (unwrap! (map-get? governance-proposals { proposal-id: validated-proposal-id }) ERR-RESOURCE-NOT-FOUND))
+                (weighted-vote-power (compute-voting-weight (get staked-token-amount voter-record) (get reputation-score voter-record)))
             )
-            (asserts! (<= block-height (get vote-deadline proposal-data)) ERR-VOTING-WINDOW-CLOSED)
-            (asserts! (is-eq (get status proposal-data) "active") ERR-PROPOSAL-INACTIVE)
-            (asserts! (is-none (map-get? proposal-votes { proposal-id: proposal-id, member-id: member-id })) ERR-MEMBER-ALREADY-VOTED)
-
-            (map-set proposal-votes
-                { proposal-id: proposal-id, member-id: member-id }
-                { choice: vote-yes, power: voting-weight }
+            (asserts! (<= block-height (get voting-deadline-block proposal-data)) ERR-VOTING-PERIOD-ENDED)
+            (asserts! (is-eq (get current-proposal-status proposal-data) "active") ERR-PROPOSAL-NOT-ACTIVE)
+            (asserts! (is-none (map-get? proposal-vote-records { proposal-id: validated-proposal-id, member-id: voter-id })) ERR-DUPLICATE-VOTE)
+            
+            (map-set proposal-vote-records
+                { proposal-id: validated-proposal-id, member-id: voter-id }
+                { vote-direction: affirmative-vote, calculated-vote-weight: weighted-vote-power }
             )
-
-            (let
+            
+            (let 
                 (
-                    (new-yes-votes (if vote-yes (+ (get votes-yes proposal-data) voting-weight) (get votes-yes proposal-data)))
-                    (new-no-votes (if (not vote-yes) (+ (get votes-no proposal-data) voting-weight) (get votes-no proposal-data)))
+                    (updated-affirmative-weight (if affirmative-vote (+ (get affirmative-vote-weight proposal-data) weighted-vote-power) (get affirmative-vote-weight proposal-data)))
+                    (updated-negative-weight (if (not affirmative-vote) (+ (get negative-vote-weight proposal-data) weighted-vote-power) (get negative-vote-weight proposal-data)))
                 )
-                (map-set proposals
-                    { id: proposal-id }
-                    (merge proposal-data
+                (map-set governance-proposals
+                    { proposal-id: validated-proposal-id }
+                    (merge proposal-data 
                         {
-                            votes-yes: new-yes-votes,
-                            votes-no: new-no-votes,
-                            voter-count: (+ (get voter-count proposal-data) u1)
+                            affirmative-vote-weight: updated-affirmative-weight,
+                            negative-vote-weight: updated-negative-weight,
+                            participant-voter-count: (+ (get participant-voter-count proposal-data) u1)
                         }
                     )
                 )
             )
-
-            (map-set members
-                { id: member-id }
-                (merge voter-member
+            
+            (map-set member-profiles
+                { member-id: voter-id }
+                (merge voter-record 
                     {
-                        votes-cast: (+ (get votes-cast voter-member) u1),
-                        reputation: (+ (get reputation voter-member) u5)
+                        participated-vote-count: (+ (get participated-vote-count voter-record) u1),
+                        reputation-score: (+ (get reputation-score voter-record) u5)
                     }
                 )
             )
-
+            
             (ok true)
         )
     )
 )
 
-;; Execute proposal results after voting ends
-(define-public (finalize-proposal (proposal-id uint))
-    (let
+;; Execute proposal after voting period concludes
+(define-public (execute-proposal-outcome (proposal-id uint))
+    (let 
         (
-            (proposal-data (unwrap! (map-get? proposals { id: proposal-id }) ERR-MEMBER-NOT-FOUND))
+            (validated-proposal-id proposal-id)
         )
-        (asserts! (> block-height (get vote-deadline proposal-data)) ERR-VOTING-WINDOW-CLOSED)
-        (asserts! (is-eq (get status proposal-data) "active") ERR-PROPOSAL-INACTIVE)
-
-        (let
+        ;; Check that proposal exists in the map before using it
+        (asserts! (proposal-exists validated-proposal-id) ERR-RESOURCE-NOT-FOUND)
+        
+        (let 
             (
-                (total-votes (+ (get votes-yes proposal-data) (get votes-no proposal-data)))
-                (pass-threshold (/ (* total-votes u60) u100))
-                (did-pass (>= (get votes-yes proposal-data) pass-threshold))
-                (final-status (if did-pass "passed" "failed"))
+                (proposal-data (unwrap! (map-get? governance-proposals { proposal-id: validated-proposal-id }) ERR-RESOURCE-NOT-FOUND))
             )
-            (map-set proposals
-                { id: proposal-id }
-                (merge proposal-data { status: final-status })
-            )
-
-            (if (and did-pass (> (get funding-requested proposal-data) u0))
-                (begin
-                    (asserts! (>= (var-get treasury-fund) (get funding-requested proposal-data)) ERR-INSUFFICIENT-FUNDS)
-                    (let
-                        (
-                            (creator-wallet (get wallet (unwrap! (map-get? members { id: (get creator-id proposal-data) }) ERR-MEMBER-NOT-FOUND)))
-                        )
-                        (try! (as-contract (stx-transfer? (get funding-requested proposal-data) tx-sender creator-wallet)))
-                        (var-set treasury-fund (- (var-get treasury-fund) (get funding-requested proposal-data)))
-                        (map-set proposals { id: proposal-id } (merge proposal-data { status: "executed" }))
-                        (ok true)
-                    )
+            (asserts! (> block-height (get voting-deadline-block proposal-data)) ERR-VOTING-PERIOD-ENDED)
+            (asserts! (is-eq (get current-proposal-status proposal-data) "active") ERR-PROPOSAL-NOT-ACTIVE)
+            
+            (let 
+                (
+                    (combined-vote-weight (+ (get affirmative-vote-weight proposal-data) (get negative-vote-weight proposal-data)))
+                    (required-approval-threshold (/ (* combined-vote-weight u60) u100))
+                    (final-status (if (>= (get affirmative-vote-weight proposal-data) required-approval-threshold) "passed" "failed"))
                 )
-                (ok true)
+                (map-set governance-proposals
+                    { proposal-id: validated-proposal-id }
+                    (merge proposal-data { current-proposal-status: final-status })
+                )
+                
+                (if (and (is-eq final-status "passed") (> (get requested-funding-amount proposal-data) u0))
+                    (begin
+                        (asserts! (>= (var-get accumulated-treasury-balance) (get requested-funding-amount proposal-data)) ERR-INSUFFICIENT-TREASURY-FUNDS)
+                        (let ((proposer-wallet (get wallet-address (unwrap! (map-get? member-profiles { member-id: (get proposer-member-id proposal-data) }) ERR-RESOURCE-NOT-FOUND))))
+                            (try! (as-contract (stx-transfer? (get requested-funding-amount proposal-data) tx-sender proposer-wallet)))
+                            (var-set accumulated-treasury-balance (- (var-get accumulated-treasury-balance) (get requested-funding-amount proposal-data)))
+                            (map-set governance-proposals { proposal-id: validated-proposal-id } (merge proposal-data { current-proposal-status: "executed" }))
+                            (ok true)
+                        )
+                    )
+                    (ok true)
+                )
             )
         )
     )
 )
 
-;; RESEARCH PAPER MANAGEMENT
-
-;; Publish research paper
-(define-public (publish-paper
+;; Publish research paper with IPFS reference
+(define-public (publish-research-paper
     (title (string-ascii 100))
     (abstract (string-ascii 1000))
     (co-authors (list 10 uint))
     (ipfs-hash (string-ascii 100))
-    (field (string-ascii 50))
-    (is-open bool)
+    (category (string-ascii 50))
+    (open-access bool)
 )
-    (let
+    (let 
         (
-            (member-lookup (unwrap! (get-member-by-wallet tx-sender) ERR-NOT-A-MEMBER))
-            (member-id (get id member-lookup))
-            (new-id (var-get next-paper-id))
+            (member-lookup (unwrap! (retrieve-member-by-address tx-sender) ERR-MEMBERSHIP-REQUIRED))
+            (author-id (get member-id member-lookup))
+            (new-research-id (var-get next-available-research-id))
+            (validated-title title)
+            (validated-abstract abstract)
+            (validated-hash ipfs-hash)
+            (validated-category category)
         )
-        (asserts! (validate-text title) ERR-INVALID-DATA)
-        (asserts! (validate-long-content abstract) ERR-INVALID-DATA)
-        (asserts! (validate-hash ipfs-hash) ERR-INVALID-DATA)
-        (asserts! (validate-category field) ERR-INVALID-DATA)
-        (asserts! (validate-contributors co-authors) ERR-INVALID-MEMBERS)
-
-        (map-set research-papers
-            { id: new-id }
-            {
-                title: title,
-                abstract: abstract,
-                author-id: member-id,
-                contributors: co-authors,
-                content-hash: ipfs-hash,
-                review-count: u0,
-                average-rating: u0,
-                published-at: block-height,
-                field: field,
-                is-open-access: is-open
-            }
-        )
-
-        (let
+        ;; Input validation
+        (asserts! (is-valid-string validated-title) ERR-INVALID-INPUT)
+        (asserts! (is-valid-description validated-abstract) ERR-INVALID-INPUT)
+        (asserts! (is-valid-hash validated-hash) ERR-INVALID-INPUT)
+        (asserts! (is-valid-category validated-category) ERR-INVALID-INPUT)
+        (asserts! (validate-member-list-10 co-authors) ERR-INVALID-MEMBER-LIST)
+        
+        (let 
             (
-                (author-member (unwrap! (map-get? members { id: member-id }) ERR-MEMBER-NOT-FOUND))
+                (validated-authors co-authors)
             )
-            (map-set members
-                { id: member-id }
-                (merge author-member
-                    {
-                        papers-published: (+ (get papers-published author-member) u1),
-                        reputation: (+ (get reputation author-member) u25)
-                    }
-                )
-            )
-        )
-
-        (var-set next-paper-id (+ new-id u1))
-
-        (ok new-id)
-    )
-)
-
-;; Submit peer review for paper
-(define-public (review-paper
-    (paper-id uint)
-    (rating uint)
-    (review-hash (string-ascii 100))
-)
-    (let
-        (
-            (member-lookup (unwrap! (get-member-by-wallet tx-sender) ERR-NOT-A-MEMBER))
-            (member-id (get id member-lookup))
-        )
-        (asserts! (and (>= rating u1) (<= rating u10)) ERR-INVALID-RATING)
-        (asserts! (< paper-id (var-get next-paper-id)) ERR-MEMBER-NOT-FOUND)
-        (asserts! (validate-hash review-hash) ERR-INVALID-DATA)
-
-        (let
-            (
-                (paper-data (unwrap! (map-get? research-papers { id: paper-id }) ERR-MEMBER-NOT-FOUND))
-            )
-            (asserts! (not (is-eq member-id (get author-id paper-data))) ERR-UNAUTHORIZED-ACCESS)
-
-            (map-set peer-reviews
-                { paper-id: paper-id, reviewer-id: member-id }
+            (map-set published-research-papers
+                { research-paper-id: new-research-id }
                 {
-                    rating: rating,
-                    review-hash: review-hash,
-                    reviewed-at: block-height
+                    paper-title: validated-title,
+                    paper-abstract: validated-abstract,
+                    primary-author-id: author-id,
+                    contributing-author-ids: validated-authors,
+                    distributed-storage-hash: validated-hash,
+                    received-review-count: u0,
+                    aggregated-rating-score: u0,
+                    publication-block-height: block-height,
+                    research-category: validated-category,
+                    open-access-flag: open-access
                 }
             )
-
-            (let
-                (
-                    (current-reviews (get review-count paper-data))
-                    (current-avg (get average-rating paper-data))
-                    (new-avg (/ (+ (* current-avg current-reviews) rating) (+ current-reviews u1)))
-                )
-                (map-set research-papers
-                    { id: paper-id }
-                    (merge paper-data
+            
+            (let ((author-record (unwrap! (map-get? member-profiles { member-id: author-id }) ERR-RESOURCE-NOT-FOUND)))
+                (map-set member-profiles
+                    { member-id: author-id }
+                    (merge author-record 
                         {
-                            review-count: (+ current-reviews u1),
-                            average-rating: new-avg
+                            research-submission-count: (+ (get research-submission-count author-record) u1),
+                            reputation-score: (+ (get reputation-score author-record) u25)
                         }
                     )
                 )
             )
+            
+            (var-set next-available-research-id (+ new-research-id u1))
+            
+            (ok new-research-id)
+        )
+    )
+)
 
-            (let
-                (
-                    (reviewer-member (unwrap! (map-get? members { id: member-id }) ERR-MEMBER-NOT-FOUND))
-                )
-                (map-set members
-                    { id: member-id }
-                    (merge reviewer-member { reputation: (+ (get reputation reviewer-member) u15) })
+;; Submit peer review for published research
+(define-public (submit-research-review 
+    (research-id uint)
+    (rating uint)
+    (review-hash (string-ascii 100))
+)
+    (let 
+        (
+            (member-lookup (unwrap! (retrieve-member-by-address tx-sender) ERR-MEMBERSHIP-REQUIRED))
+            (reviewer-id (get member-id member-lookup))
+            (validated-research-id research-id)
+            (validated-hash review-hash)
+        )
+        ;; Input validation
+        (asserts! (and (>= rating u1) (<= rating u10)) ERR-INVALID-RATING-VALUE)
+        ;; Check that research exists in the map before using it
+        (asserts! (research-exists validated-research-id) ERR-RESOURCE-NOT-FOUND)
+        (asserts! (is-valid-hash validated-hash) ERR-INVALID-INPUT)
+        
+        (let 
+            (
+                (paper-data (unwrap! (map-get? published-research-papers { research-paper-id: validated-research-id }) ERR-RESOURCE-NOT-FOUND))
+            )
+            (asserts! (not (is-eq reviewer-id (get primary-author-id paper-data))) ERR-UNAUTHORIZED-ACCESS)
+            
+            (map-set academic-peer-reviews
+                { research-paper-id: validated-research-id, reviewer-member-id: reviewer-id }
+                {
+                    quality-rating: rating,
+                    review-content-hash: validated-hash,
+                    review-submission-block: block-height
+                }
+            )
+            
+            (let ((updated-review-count (+ (get received-review-count paper-data) u1))
+                  (updated-rating-total (+ (get aggregated-rating-score paper-data) rating)))
+                
+                (map-set published-research-papers
+                    { research-paper-id: validated-research-id }
+                    (merge paper-data 
+                        {
+                            received-review-count: updated-review-count,
+                            aggregated-rating-score: updated-rating-total
+                        }
+                    )
                 )
             )
-
+            
+            (let ((reviewer-record (unwrap! (map-get? member-profiles { member-id: reviewer-id }) ERR-RESOURCE-NOT-FOUND)))
+                (map-set member-profiles
+                    { member-id: reviewer-id }
+                    (merge reviewer-record 
+                        { reputation-score: (+ (get reputation-score reviewer-record) u15) }
+                    )
+                )
+            )
+            
             (ok true)
         )
     )
 )
 
-;; COLLABORATION MANAGEMENT
-
-;; Create research collaboration project
-(define-public (start-collaboration
-    (title (string-ascii 100))
-    (description (string-ascii 500))
-    (team-members (list 20 uint))
+;; Create collaborative research project
+(define-public (initiate-research-collaboration
+    (project-title (string-ascii 100))
+    (project-description (string-ascii 500))
+    (collaborators (list 20 uint))
 )
-    (let
+    (let 
         (
-            (member-lookup (unwrap! (get-member-by-wallet tx-sender) ERR-NOT-A-MEMBER))
-            (member-id (get id member-lookup))
-            (new-id (var-get next-project-id))
+            (member-lookup (unwrap! (retrieve-member-by-address tx-sender) ERR-MEMBERSHIP-REQUIRED))
+            (leader-id (get member-id member-lookup))
+            (new-collab-id (var-get next-available-collaboration-id))
+            (validated-title project-title)
+            (validated-description project-description)
         )
-        (asserts! (validate-text title) ERR-INVALID-DATA)
-        (asserts! (validate-description description) ERR-INVALID-DATA)
-        (asserts! (validate-team-members team-members) ERR-INVALID-MEMBERS)
-
-        (map-set research-projects
-            { id: new-id }
+        ;; Input validation
+        (asserts! (is-valid-string validated-title) ERR-INVALID-INPUT)
+        (asserts! (is-valid-long-string validated-description) ERR-INVALID-INPUT)
+        (asserts! (validate-member-list-20 collaborators) ERR-INVALID-MEMBER-LIST)
+        
+        (map-set research-collaborations
+            { collaboration-project-id: new-collab-id }
             {
-                title: title,
-                description: description,
-                leader-id: member-id,
-                team-members: team-members,
-                started-at: block-height,
-                ended-at: none,
-                is-active: "active"
+                project-title: validated-title,
+                project-description: validated-description,
+                project-leader-id: leader-id,
+                collaborator-member-ids: collaborators,
+                initiation-block-height: block-height,
+                completion-block-height: none,
+                collaboration-status: "active"
             }
         )
-
-        (var-set next-project-id (+ new-id u1))
-        (ok new-id)
+        
+        (var-set next-available-collaboration-id (+ new-collab-id u1))
+        
+        (ok new-collab-id)
     )
 )
 
-;; TREASURY MANAGEMENT
+;; Helper to validate collaboration IDs exist in the map before using them
+(define-private (collaboration-exists (collab-id uint))
+    (is-some (map-get? research-collaborations { collaboration-project-id: collab-id }))
+)
 
-;; Deposit funds into treasury
-(define-public (deposit-to-treasury)
-    (let
+
+;; Complete collaboration project
+(define-public (complete-collaboration (collab-id uint))
+    (let 
         (
-            (deposit-amount (stx-get-balance tx-sender))
+            (validated-collab-id collab-id)
         )
-        (try! (stx-transfer? deposit-amount tx-sender (as-contract tx-sender)))
-        (var-set treasury-fund (+ (var-get treasury-fund) deposit-amount))
-        (ok deposit-amount)
-    )
-)
-
-;; Update platform fee - owner only
-(define-public (update-fee-rate (new-rate uint))
-    (let
-        (
-            (validated-rate new-rate)
+        ;; Added validation to check collaboration exists before using it
+        (asserts! (collaboration-exists validated-collab-id) ERR-RESOURCE-NOT-FOUND)
+        
+        (let 
+            (
+                (collab-data (unwrap! (map-get? research-collaborations { collaboration-project-id: validated-collab-id }) ERR-RESOURCE-NOT-FOUND))
+            )
+            (asserts! (is-eq tx-sender (get wallet-address (unwrap! (map-get? member-profiles { member-id: (get project-leader-id collab-data) }) ERR-RESOURCE-NOT-FOUND))) ERR-UNAUTHORIZED-ACCESS)
+            
+            (map-set research-collaborations
+                { collaboration-project-id: validated-collab-id }
+                (merge collab-data 
+                    {
+                        completion-block-height: (some block-height),
+                        collaboration-status: "completed"
+                    }
+                )
+            )
+            
+            (ok true)
         )
-        (asserts! (is-eq tx-sender deployment-owner) ERR-UNAUTHORIZED-ACCESS)
-        (asserts! (<= validated-rate max-fee-rate) ERR-INVALID-AMOUNT)
-        (var-set fee-percentage validated-rate)
-        (ok true)
     )
 )
 
-;; UTILITY FUNCTIONS
-
-;; Calculate voting power from stake and reputation
-(define-private (calculate-vote-weight (stake uint) (reputation uint))
-    (+
-        (/ stake u100000)
-        (/ reputation u10)
-    )
+;; Query member profile information
+(define-read-only (get-member-profile (member-id uint))
+    (map-get? member-profiles { member-id: member-id })
 )
 
-;; Get member by wallet address
-(define-private (get-member-by-wallet (wallet principal))
-    (map-get? wallet-index { wallet: wallet })
+;; Query member ID from wallet address
+(define-read-only (get-member-id-by-address (wallet principal))
+    (map-get? address-to-member-mapping { wallet-address: wallet })
 )
 
-;; READ-ONLY QUERIES
-
-;; Query member profile by ID
-(define-read-only (get-member (member-id uint))
-    (map-get? members { id: member-id })
+;; Query proposal information
+(define-read-only (get-proposal-details (proposal-id uint))
+    (map-get? governance-proposals { proposal-id: proposal-id })
 )
 
-;; Query member by principal address
-(define-read-only (get-member-by-principal (address principal))
-    (match (map-get? wallet-index { wallet: address })
-        member-ref (map-get? members { id: (get id member-ref) })
-        none
-    )
+;; Query research paper information
+(define-read-only (get-research-paper-details (research-id uint))
+    (map-get? published-research-papers { research-paper-id: research-id })
 )
 
-;; Query proposal by ID
-(define-read-only (get-proposal (proposal-id uint))
-    (map-get? proposals { id: proposal-id })
+;; Query peer review information
+(define-read-only (get-peer-review-details (research-id uint) (reviewer-id uint))
+    (map-get? academic-peer-reviews { research-paper-id: research-id, reviewer-member-id: reviewer-id })
 )
 
-;; Query research paper by ID
-(define-read-only (get-paper (paper-id uint))
-    (map-get? research-papers { id: paper-id })
+;; Query collaboration project information
+(define-read-only (get-collaboration-details (collab-id uint))
+    (map-get? research-collaborations { collaboration-project-id: collab-id })
 )
 
-;; Query collaboration project by ID
-(define-read-only (get-project (project-id uint))
-    (map-get? research-projects { id: project-id })
-)
-
-;; Query vote record
-(define-read-only (get-vote-record (proposal-id uint) (member-id uint))
-    (map-get? proposal-votes { proposal-id: proposal-id, member-id: member-id })
-)
-
-;; Query peer review record
-(define-read-only (get-review-record (paper-id uint) (reviewer-id uint))
-    (map-get? peer-reviews { paper-id: paper-id, reviewer-id: reviewer-id })
-)
-
-;; Query current treasury balance
+;; Get current treasury balance
 (define-read-only (get-treasury-balance)
-    (var-get treasury-fund)
+    (ok (var-get accumulated-treasury-balance))
 )
 
-;; Query platform statistics
-(define-read-only (get-platform-stats)
-    {
-        active-members: (var-get total-members),
-        treasury-balance: (var-get treasury-fund),
-        total-proposals: (var-get next-proposal-id),
-        total-papers: (var-get next-paper-id),
-        current-fee-rate: (var-get fee-percentage)
-    }
+;; Get total registered members
+(define-read-only (get-total-members)
+    (ok (var-get registered-member-count))
 )
 
-;; Check if wallet is member
-(define-read-only (is-member (wallet principal))
-    (is-some (map-get? wallet-index { wallet: wallet }))
+;; Get current proposal ID counter
+(define-read-only (get-next-proposal-id)
+    (ok (var-get next-available-proposal-id))
+)
+
+;; Get current research ID counter
+(define-read-only (get-next-research-id)
+    (ok (var-get next-available-research-id))
 )
